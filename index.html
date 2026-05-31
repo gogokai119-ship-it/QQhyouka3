@@ -1,0 +1,576 @@
+import React, { useEffect, useMemo, useState } from "react";
+
+export default function App() {
+  const [tick, setTick] = useState(0);
+  const [view, setView] = useState("record");
+  const [startAt, setStartAt] = useState(null);
+  const [endAt, setEndAt] = useState(null);
+
+  const [cprActive, setCprActive] = useState(false);
+  const [cprStart, setCprStart] = useState(null);
+  const [cprRanges, setCprRanges] = useState([]);
+
+  const [items, setItems] = useState([]);
+  const [flash, setFlash] = useState(null);
+
+  const [buttons, setButtons] = useState([
+    { name: "IV", type: "range", color: "#facc15", active: false, start: null },
+    { name: "12誘導", type: "range", color: "#60a5fa", active: false, start: null },
+    { name: "血糖", type: "point", color: "#60a5fa", active: false, start: null },
+    { name: "薬剤", type: "point", color: "#22c55e", active: false, start: null },
+    { name: "挿管", type: "point", color: "#fb923c", active: false, start: null },
+    { name: "DC", type: "point", color: "#a78bfa", active: false, start: null },
+  ]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setTick((v) => v + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const now = endAt || Date.now();
+  const totalMs = startAt ? Math.max(0, now - startAt) : 0;
+
+  const cprMs = useMemo(() => {
+    let total = cprRanges.reduce((s, r) => s + (r.end - r.start), 0);
+    if (cprActive && cprStart) total += now - cprStart;
+    return total;
+  }, [cprRanges, cprActive, cprStart, now, tick]);
+
+  const ccf = totalMs > 0 ? Math.min(100, (cprMs / totalMs) * 100) : 0;
+  const makeId = () => Math.random().toString(36).slice(2);
+
+  const fmt = (ms) => {
+    const sec = Math.floor(ms / 1000);
+    return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+  };
+
+  const time = (t) =>
+    t
+      ? new Date(t).toLocaleTimeString("ja-JP", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      : "--:--:--";
+
+  const shortTime = (t) =>
+    t
+      ? new Date(t).toLocaleTimeString("ja-JP", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      : "--:--:--";
+
+  const percent = (t) => {
+    if (!startAt || totalMs <= 0) return 0;
+    return Math.max(0, Math.min(100, ((t - startAt) / totalMs) * 100));
+  };
+
+  const percent01 = (t) => {
+    if (!startAt || totalMs <= 0) return 0;
+    return Math.max(0, Math.min(1, (t - startAt) / totalMs));
+  };
+
+  const groupedRows = useMemo(() => {
+    const map = new Map();
+
+    items
+      .filter((x) => x.name !== "接触" && x.name !== "活動終了")
+      .forEach((x) => {
+        if (!map.has(x.name)) {
+          map.set(x.name, {
+            name: x.name,
+            color: x.color,
+            events: [],
+            firstTime: x.start || x.time || x.end,
+          });
+        }
+
+        const row = map.get(x.name);
+        row.events.push(x);
+        row.firstTime = Math.min(row.firstTime, x.start || x.time || x.end);
+      });
+
+    return [...map.values()].sort((a, b) => a.firstTime - b.firstTime);
+  }, [items]);
+
+  const tickMarks = useMemo(() => {
+    if (!startAt || totalMs <= 0) return [];
+
+    const totalSec = Math.ceil(totalMs / 1000);
+    let step = 10;
+    if (totalSec > 180) step = 30;
+    if (totalSec > 600) step = 60;
+
+    const marks = [];
+    for (let s = 0; s <= totalSec; s += step) {
+      marks.push({ sec: s, t: startAt + s * 1000 });
+    }
+
+    if (marks.length === 0 || marks[marks.length - 1].t < startAt + totalMs) {
+      marks.push({ sec: totalSec, t: startAt + totalMs });
+    }
+
+    return marks;
+  }, [startAt, totalMs]);
+
+  function flashButton(i) {
+    setFlash(i);
+    setTimeout(() => setFlash(null), 500);
+  }
+
+  function startCase() {
+    if (startAt && !endAt) return;
+
+    const t = Date.now();
+    setView("record");
+    setStartAt(t);
+    setEndAt(null);
+    setCprActive(false);
+    setCprStart(null);
+    setCprRanges([]);
+    setFlash(null);
+    setItems([{ id: makeId(), name: "接触", kind: "point", time: t, color: "#2563eb" }]);
+    setButtons((p) => p.map((b) => ({ ...b, active: false, start: null })));
+  }
+
+  function toggleCpr() {
+    if (!startAt || endAt) return;
+
+    const t = Date.now();
+
+    if (!cprActive) {
+      setCprStart(t);
+      setCprActive(true);
+    } else {
+      setCprRanges((p) => [...p, { start: cprStart, end: t }]);
+      setCprActive(false);
+      setCprStart(null);
+    }
+  }
+
+  function tapButton(i) {
+    if (!startAt || endAt) return;
+
+    const b = buttons[i];
+    const t = Date.now();
+    flashButton(i);
+
+    if (b.type === "point") {
+      setItems((p) => [...p, { id: makeId(), name: b.name, kind: "point", time: t, color: b.color }]);
+      return;
+    }
+
+    if (!b.active) {
+      const next = [...buttons];
+      next[i] = { ...b, active: true, start: t };
+      setButtons(next);
+      return;
+    }
+
+    const next = [...buttons];
+    next[i] = { ...b, active: false, start: null };
+    setButtons(next);
+    setItems((p) => [...p, { id: makeId(), name: b.name, kind: "range", start: b.start, end: t, color: b.color }]);
+  }
+
+  function finishCase() {
+    if (!startAt || endAt) return;
+
+    const t = Date.now();
+
+    if (cprActive && cprStart) {
+      setCprRanges((p) => [...p, { start: cprStart, end: t }]);
+      setCprActive(false);
+      setCprStart(null);
+    }
+
+    const closing = buttons
+      .filter((b) => b.type === "range" && b.active && b.start)
+      .map((b) => ({
+        id: makeId(),
+        name: b.name,
+        kind: "range",
+        start: b.start,
+        end: t,
+        color: b.color,
+      }));
+
+    setItems((p) => [...p, ...closing, { id: makeId(), name: "活動終了", kind: "point", time: t, color: "#f97316" }]);
+    setButtons((p) => p.map((b) => ({ ...b, active: false, start: null })));
+    setEndAt(t);
+    setView("feedback");
+  }
+
+  function resetAll() {
+    setView("record");
+    setStartAt(null);
+    setEndAt(null);
+    setCprActive(false);
+    setCprStart(null);
+    setCprRanges([]);
+    setItems([]);
+    setFlash(null);
+    setButtons((p) => p.map((b) => ({ ...b, active: false, start: null })));
+  }
+
+  function updateButton(i, key, value) {
+    const next = [...buttons];
+    next[i] = { ...next[i], [key]: value, active: false, start: null };
+    setButtons(next);
+  }
+
+  function addButton() {
+    setButtons([...buttons, { name: "新規", type: "point", color: "#9ca3af", active: false, start: null }]);
+  }
+
+  function deleteButton(i) {
+    setButtons(buttons.filter((_, index) => index !== i));
+  }
+
+  function barStyle(start, end, color) {
+    const left = percent(start);
+    const right = percent(end || now);
+    return { left: `${left}%`, width: `${Math.max(2, right - left)}%`, background: color };
+  }
+
+  function dotStyle(t, color) {
+    return { left: `${percent(t)}%`, background: color };
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function exportImage(type = "png") {
+    if (!startAt || !endAt) return;
+
+    const canvas = document.createElement("canvas");
+    const width = 1500;
+    const rowH = 62;
+    const headerH = 180;
+    const height = Math.max(720, headerH + (groupedRows.length + 1) * rowH + 70);
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = "#111827";
+    ctx.font = "bold 38px sans-serif";
+    ctx.fillText("実施者フィードバック", 40, 58);
+
+    ctx.font = "bold 24px sans-serif";
+    ctx.fillText(`${shortTime(startAt)} 〜 ${shortTime(endAt)}`, 42, 95);
+    ctx.fillText(`活動 ${fmt(totalMs)}`, 42, 135);
+    ctx.fillText(`圧迫 ${fmt(cprMs)}`, 260, 135);
+
+    ctx.fillStyle = ccf >= 80 ? "#16a34a" : "#dc2626";
+    ctx.fillText(`CCF ${ccf.toFixed(1)}%`, 480, 135);
+
+    const labelX = 160;
+    const startX = 220;
+    const endX = 1440;
+    const lineW = endX - startX;
+
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(startX, 150);
+    ctx.lineTo(endX, 150);
+    ctx.stroke();
+
+    tickMarks.forEach((m) => {
+      const x = startX + lineW * percent01(m.t);
+      ctx.strokeStyle = "#334155";
+      ctx.beginPath();
+      ctx.moveTo(x, 135);
+      ctx.lineTo(x, 165);
+      ctx.stroke();
+      ctx.fillStyle = "#111827";
+      ctx.font = "bold 16px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(shortTime(m.t), x, 126);
+      ctx.textAlign = "left";
+    });
+
+    let y = headerH;
+
+    function drawBase(label, color = "#111827") {
+      ctx.fillStyle = color;
+      ctx.font = "bold 28px sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText(label, labelX, y + 8);
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#e5e7eb";
+      roundRect(ctx, startX, y - 18, lineW, 36, 18);
+      ctx.fill();
+    }
+
+    groupedRows.forEach((row) => {
+      drawBase(row.name);
+      row.events.forEach((r) => {
+        if (r.kind === "range") {
+          const x1 = startX + lineW * percent01(r.start);
+          const x2 = startX + lineW * percent01(r.end);
+          ctx.fillStyle = r.color;
+          roundRect(ctx, x1, y - 14, Math.max(10, x2 - x1), 28, 14);
+          ctx.fill();
+        } else {
+          const x = startX + lineW * percent01(r.time);
+          ctx.fillStyle = r.color;
+          ctx.beginPath();
+          ctx.arc(x, y, 17, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 4;
+          ctx.stroke();
+        }
+      });
+      y += rowH;
+    });
+
+    drawBase("CPR", "#dc2626");
+    cprRanges.forEach((r) => {
+      const x1 = startX + lineW * percent01(r.start);
+      const x2 = startX + lineW * percent01(r.end);
+      ctx.fillStyle = "#ef4444";
+      roundRect(ctx, x1, y - 14, Math.max(10, x2 - x1), 28, 14);
+      ctx.fill();
+    });
+
+    const mime = type === "jpg" ? "image/jpeg" : "image/png";
+    const dataUrl = canvas.toDataURL(mime, 0.95);
+
+    const win = window.open();
+    if (win) {
+      win.document.write(`
+        <html>
+          <body style="margin:0;background:#111;display:flex;justify-content:center;align-items:center;min-height:100vh;">
+            <img src="${dataUrl}" style="max-width:100%;height:auto;" />
+          </body>
+        </html>
+      `);
+      win.document.close();
+    } else {
+      const link = document.createElement("a");
+      link.href = dataUrl;
+      link.download = `feedback_${Date.now()}.${type === "jpg" ? "jpg" : "png"}`;
+      link.click();
+    }
+  }
+
+  if (view === "feedback" && startAt && endAt) {
+    return (
+      <div style={s.fbPage}>
+        <div style={s.fbHeader}>
+          <div>
+            <div style={s.fbTitle}>実施者フィードバック</div>
+            <div style={s.fbTime}>{shortTime(startAt)} 〜 {shortTime(endAt)}</div>
+          </div>
+
+          <div style={s.fbScores}>
+            <div style={s.scoreCard}>
+              <span style={s.scoreLabel}>活動</span>
+              <b style={s.scoreValue}>{fmt(totalMs)}</b>
+            </div>
+            <div style={s.scoreCard}>
+              <span style={s.scoreLabel}>圧迫</span>
+              <b style={s.scoreValue}>{fmt(cprMs)}</b>
+            </div>
+            <div style={s.scoreCard}>
+              <span style={s.scoreLabel}>CCF</span>
+              <b style={{ ...s.scoreValue, color: ccf >= 80 ? "#22c55e" : "#ef4444" }}>{ccf.toFixed(1)}%</b>
+            </div>
+          </div>
+        </div>
+
+        <div style={s.fbCard}>
+          <div style={s.scaleRow}>
+            <div />
+            <div style={s.scale}>
+              {tickMarks.map((x) => (
+                <div key={x.sec} style={{ ...s.tick, left: `${percent(x.t)}%` }}>
+                  <div style={s.tickLine} />
+                  <div>{shortTime(x.t)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {groupedRows.map((row) => (
+            <div key={row.name} style={s.fbRow}>
+              <div style={s.fbLabel}>{row.name}</div>
+              <div style={s.fbLine}>
+                {row.events.map((r) =>
+                  r.kind === "range" ? (
+                    <div key={r.id} style={{ ...s.fbBar, ...barStyle(r.start, r.end, r.color) }} />
+                  ) : (
+                    <div key={r.id} style={{ ...s.fbDot, ...dotStyle(r.time, r.color) }} />
+                  )
+                )}
+              </div>
+            </div>
+          ))}
+
+          <div style={s.fbRow}>
+            <div style={{ ...s.fbLabel, color: "#dc2626" }}>CPR</div>
+            <div style={s.fbLine}>
+              {cprRanges.map((r, i) => (
+                <div key={i} style={{ ...s.fbBar, ...barStyle(r.start, r.end, "#ef4444") }} />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div style={s.fbFooter}>
+          <button style={s.blue} onClick={() => exportImage("png")}>PNG表示</button>
+          <button style={s.blue} onClick={() => exportImage("jpg")}>JPG表示</button>
+          <button style={s.gray} onClick={() => setView("record")}>記録画面</button>
+          <button style={s.gray} onClick={resetAll}>リセット</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={s.page}>
+      <h1 style={s.title}>救急評価タイムライン Ver4</h1>
+
+      {endAt && (
+        <button style={s.feedbackTopButton} onClick={() => setView("feedback")}>フィードバック画面へ戻る</button>
+      )}
+
+      <div style={s.card}>
+        <button
+          style={{
+            ...s.contact,
+            background: startAt ? "#16a34a" : "#2563eb",
+            opacity: startAt ? 0.9 : 1,
+          }}
+          onClick={startCase}
+          disabled={!!startAt && !endAt}
+        >
+          {startAt ? "接触済" : "接触"}
+        </button>
+
+        {startAt && !endAt && (
+          <div style={s.contactNote}>接触後はこのボタンではリセットされません</div>
+        )}
+
+        <div style={s.metrics}>
+          <div><span>活動</span><b>{fmt(totalMs)}</b></div>
+          <div><span>圧迫</span><b>{fmt(cprMs)}</b></div>
+          <div><span>CCF</span><b style={{ color: ccf >= 80 ? "#16a34a" : "#dc2626" }}>{ccf.toFixed(1)}%</b></div>
+        </div>
+
+        <button
+          style={{ ...s.cprToggle, background: cprActive ? "#111827" : "#dc2626", opacity: !startAt || endAt ? 0.5 : 1 }}
+          onClick={toggleCpr}
+          disabled={!startAt || endAt}
+        >
+          {cprActive ? "⏸ CPR中断" : cprRanges.length === 0 ? "▶ CPR開始" : "▶ CPR再開"}
+        </button>
+
+        <button style={s.finish} onClick={finishCase} disabled={!startAt || endAt}>活動終了 → フィードバック</button>
+      </div>
+
+      <div style={s.card}>
+        <h2>処置ボタン</h2>
+        <div style={s.btnGrid}>
+          {buttons.map((b, i) => (
+            <button
+              key={i}
+              onClick={() => tapButton(i)}
+              style={{ ...s.treat, background: flash === i ? "#16a34a" : b.active ? b.color : "#e5e7eb", color: flash === i ? "white" : "#111827", transform: flash === i ? "scale(0.96)" : "scale(1)" }}
+              disabled={!startAt || endAt}
+            >
+              {flash === i ? `✓ ${b.name}` : b.name}<br />
+              <small>{b.type === "range" ? "開始/完了" : "単発"}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={s.card}>
+        <h2>ボタン編集</h2>
+        {buttons.map((b, i) => (
+          <div key={i} style={s.edit}>
+            <input value={b.name} onChange={(e) => updateButton(i, "name", e.target.value)} />
+            <select value={b.type} onChange={(e) => updateButton(i, "type", e.target.value)}>
+              <option value="point">単発</option>
+              <option value="range">開始/完了</option>
+            </select>
+            <input type="color" value={b.color} onChange={(e) => updateButton(i, "color", e.target.value)} />
+            <button onClick={() => deleteButton(i)}>削除</button>
+          </div>
+        ))}
+        <button style={s.add} onClick={addButton}>＋追加</button>
+      </div>
+
+      <div style={s.card}>
+        <h2>記録</h2>
+        {items.map((x) => (
+          <div key={x.id} style={s.log}>
+            <span>{time(x.time || x.end)}</span>
+            <b>{x.kind === "range" ? `${x.name} ${time(x.start)}〜${time(x.end)}` : x.name}</b>
+          </div>
+        ))}
+      </div>
+
+      <button style={s.reset} onClick={resetAll}>全リセット</button>
+    </div>
+  );
+}
+
+const s = {
+  page: { padding: 14, background: "#f3f4f6", minHeight: "100vh", fontFamily: "sans-serif", color: "#111827" },
+  title: { fontSize: 24, fontWeight: 900 },
+  card: { background: "white", borderRadius: 14, padding: 12, marginBottom: 12, boxShadow: "0 2px 8px rgba(0,0,0,0.08)" },
+  feedbackTopButton: { width: "100%", padding: 14, border: 0, borderRadius: 12, background: "#2563eb", color: "white", fontWeight: 900, marginBottom: 10 },
+  contact: { width: "100%", padding: 18, border: 0, borderRadius: 14, color: "white", fontSize: 24, fontWeight: 900 },
+  contactNote: { textAlign: "center", marginTop: 8, fontSize: 12, color: "#6b7280", fontWeight: 700 },
+  metrics: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, textAlign: "center", marginTop: 10, fontSize: 18 },
+  cprToggle: { width: "100%", padding: 20, marginTop: 10, border: 0, borderRadius: 14, fontSize: 24, fontWeight: 900, color: "white" },
+  finish: { width: "100%", marginTop: 8, padding: 16, border: 0, borderRadius: 12, background: "#f97316", color: "white", fontWeight: 900 },
+  btnGrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 },
+  treat: { padding: 16, borderRadius: 12, border: "1px solid #d1d5db", fontWeight: 900, transition: "0.15s" },
+  edit: { display: "grid", gridTemplateColumns: "1fr 100px 50px 56px", gap: 6, marginBottom: 6 },
+  add: { width: "100%", padding: 12, border: 0, borderRadius: 10, background: "#16a34a", color: "white", fontWeight: 900 },
+  log: { display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid #eee", fontSize: 13 },
+  reset: { width: "100%", padding: 14, border: 0, borderRadius: 12, background: "#6b7280", color: "white", fontWeight: 900 },
+
+  fbPage: { width: "100vw", height: "100vh", overflow: "auto", background: "#0f172a", color: "white", padding: 12, boxSizing: "border-box", fontFamily: "sans-serif" },
+  fbHeader: { display: "grid", gridTemplateColumns: "1fr 520px", gap: 12, alignItems: "center", marginBottom: 10 },
+  fbTitle: { fontSize: 28, fontWeight: 900 },
+  fbTime: { fontSize: 17, color: "#cbd5e1" },
+  fbScores: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 },
+  scoreCard: { background: "#1e293b", borderRadius: 14, padding: "10px 12px", textAlign: "center", boxShadow: "0 2px 8px rgba(0,0,0,0.25)" },
+  scoreLabel: { display: "block", fontSize: 15, color: "#cbd5e1", fontWeight: 800, marginBottom: 2 },
+  scoreValue: { display: "block", fontSize: 34, lineHeight: 1.05, color: "#ffffff", fontWeight: 900 },
+  fbCard: { background: "#f8fafc", color: "#111827", borderRadius: 14, padding: 12, minWidth: 760 },
+  scaleRow: { display: "grid", gridTemplateColumns: "90px 1fr", gap: 10, height: 34 },
+  scale: { position: "relative", height: 30, borderBottom: "2px solid #334155" },
+  tick: { position: "absolute", bottom: -2, transform: "translateX(-50%)", textAlign: "center", fontSize: 11, fontWeight: 900, whiteSpace: "nowrap" },
+  tickLine: { width: 2, height: 12, background: "#334155", margin: "0 auto" },
+  fbRow: { display: "grid", gridTemplateColumns: "90px 1fr", gap: 10, alignItems: "center", minHeight: 52, borderBottom: "1px solid #e5e7eb" },
+  fbLabel: { fontSize: 20, fontWeight: 900, textAlign: "right", whiteSpace: "nowrap" },
+  fbLine: { position: "relative", height: 26, background: "#e5e7eb", borderRadius: 999 },
+  fbBar: { position: "absolute", top: 3, height: 20, borderRadius: 999, boxShadow: "0 2px 5px rgba(0,0,0,0.22)" },
+  fbDot: { position: "absolute", top: 1, width: 24, height: 24, borderRadius: "50%", transform: "translateX(-50%)", border: "2px solid white", boxShadow: "0 2px 5px rgba(0,0,0,0.25)" },
+  fbFooter: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8, marginTop: 10 },
+  blue: { padding: 12, border: 0, borderRadius: 12, background: "#2563eb", color: "white", fontWeight: 900 },
+  gray: { padding: 12, border: 0, borderRadius: 12, background: "#64748b", color: "white", fontWeight: 900 },
+};
